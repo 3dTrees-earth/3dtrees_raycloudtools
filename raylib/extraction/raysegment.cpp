@@ -145,6 +145,8 @@ std::vector<std::vector<int>> getRootsAndSegment(std::vector<Vertex> &points, co
   const double pixel_width = max_diameter;
   Eigen::Vector3d box_min, box_max;
   cloud.calcBounds(&box_min, &box_max);
+  // Debug: Issue#48
+  box_max += 0.0001*Eigen::Vector3d(1,1,1);
   std::priority_queue<QueueNode, std::vector<QueueNode>, QueueNodeComparator> closest_node;
 
   // also add points for every vertex on the ground mesh.
