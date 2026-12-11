@@ -42,9 +42,8 @@ Base: upstream `main` at [`95ea388`](https://github.com/csiro-robotics/raycloudt
 | Release | Code | Used in |
 |---|---|---|
 | [`3dtrees-1.2.4`](https://github.com/3dTrees-earth/3dtrees_raycloudtools/releases/tag/3dtrees-1.2.4) | up to `b0a4493` | 3Dtrees RayCloudTools 1.2.4, default processing on 3Dtrees.earth since 24 November 2026 |
-| [`3dtrees-1.3.0`](https://github.com/3dTrees-earth/3dtrees_raycloudtools/releases/tag/3dtrees-1.3.0) | up to `395c668` | 3Dtrees RayCloudTools 1.3.0 (instance mode, not yet in production) |
 
-Both are built into the Docker image
+Commit `395c668` (instance mode) is on this branch but not released yet. The release is built into the Docker image
 [`ghcr.io/3dtrees-earth/3dtrees_rct`](https://github.com/orgs/3dTrees-earth/packages/container/package/3dtrees_rct)
 and run through the Galaxy tool
 [`3dtrees_raycloudtools`](https://github.com/bgruening/galaxytools/tree/master/tools/3dtrees_raycloudtools).
