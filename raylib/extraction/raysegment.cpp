@@ -5,6 +5,7 @@
 // Author: Thomas Lowe
 #include "raysegment.h"
 #include <nabo/nabo.h>
+#include <memory>
 #include "rayterrain.h"
 #include <queue>
 
@@ -52,13 +53,14 @@ void connectPointsShortestPath(
   {
     points_p.col(i) = points[i].pos;
   }
-  Nabo::NNSearchD *nns = Nabo::NNSearchD::createKDTreeLinearHeap(points_p, 3);
+  std::unique_ptr<Nabo::NNSearchD> nns(Nabo::NNSearchD::createKDTreeLinearHeap(points_p, 3));
   // Run the search
   Eigen::MatrixXi indices;
   Eigen::MatrixXd dists2;
   indices.resize(search_size, points.size());
   dists2.resize(search_size, points.size());
   nns->knn(points_p, indices, dists2, search_size, kNearestNeighbourEpsilon, 0, distance_limit);
+  nns.reset();
 
   // 2. climb up from lowest points, this part is based on Djikstra's algorithm
   while (!closest_node.empty())

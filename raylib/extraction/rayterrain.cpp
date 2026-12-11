@@ -14,8 +14,6 @@
 #include <tbb/enumerable_thread_specific.h>
 #include <tbb/parallel_for.h>
 #endif  // RAYLIB_WITH_TBB
-static int num_visits = 0;
-static int num_cone_tests = 0;
 
 
 namespace ray
@@ -40,14 +38,20 @@ struct Node
     }
   }
   Vector4d pos;
+  Eigen::Vector3d lowest;  // the lowest corner of the node's subtree, so a search can skip subtrees that hold nothing smaller
   int found;
   int is_set;
   int dir_ids[2][2][2];
 
+  // whether the subtree can hold a node below @c corner in all three axes, the only nodes a search looks for
+  bool mayHoldSmaller(const Vector4d &corner) const
+  {
+    return lowest[0] < corner[0] && lowest[1] < corner[1] && lowest[2] < corner[2];
+  }
+
   // returns whether there is a smaller node than the supplied @c corner point
   bool somethingSmaller(std::vector<Node> &nodes, const Vector4d &corner)
   {
-    num_visits++;
 // This checks in a cone rather than just the corner of a cube shape that you would get
 // from a raw Pareto front calculation    
 #define CONE_CHECK  
@@ -59,7 +63,7 @@ struct Node
       {
         return false;
       }
-      return nodes[dir_ids[0][0][0]].somethingSmaller(nodes, corner);
+      return nodes[dir_ids[0][0][0]].mayHoldSmaller(corner) && nodes[dir_ids[0][0][0]].somethingSmaller(nodes, corner);
 #else
       return dir_ids[0][0][0] != -1;
 #endif
@@ -75,7 +79,6 @@ struct Node
     if (i == 0 && j == 0 && k == 0)  // corner is smaller, so deactivate current node
     {
 #if defined CONE_CHECK
-      num_cone_tests++;
       const Eigen::Vector3d dir = -Eigen::Vector3d(dif[0], dif[1], dif[2]).normalized();
       if (dir.dot(diagonal) > cos_ang)
         found = 1;
@@ -86,7 +89,6 @@ struct Node
     else if (i == 1 && j == 1 && k == 1)  // corner is larger, so this node is indeed smaller
     {
 #if defined CONE_CHECK
-      num_cone_tests++;
       const Eigen::Vector3d dir = Eigen::Vector3d(dif[0], dif[1], dif[2]).normalized();
       if (dir.dot(diagonal) > cos_ang)
       {
@@ -102,7 +104,7 @@ struct Node
       {
         for (int K = 0; K <= k; K++)
         {
-          if (dir_ids[I][J][K] != -1)
+          if (dir_ids[I][J][K] != -1 && nodes[dir_ids[I][J][K]].mayHoldSmaller(corner))
           {
             if (nodes[dir_ids[I][J][K]].somethingSmaller(nodes, corner))
             {
@@ -146,6 +148,20 @@ void constructOctalSpacePartition(std::vector<Node> &nodes, std::vector<Vector4d
         break;
       }
       head = new_head;
+    }
+  }
+  // children come after their parents, so the subtrees' lowest corners collect from the end
+  for (size_t n = nodes.size(); n-- > 0;)
+  {
+    Node &node = nodes[n];
+    node.lowest = node.pos.head<3>();
+    for (int i = 0; i < 8; i++)
+    {
+      const int child = (&node.dir_ids[0][0][0])[i];
+      if (child != -1)
+      {
+        node.lowest = node.lowest.cwiseMin(nodes[child].lowest);
+      }
     }
   }
 }
@@ -193,8 +209,7 @@ void Terrain::getParetoFront(const std::vector<Vector4d> &points, std::vector<Ve
   progress.end();
   progress_thread.requestQuit();
   progress_thread.join();
-  std::cout << "number of rays: " << points.size() << ", number of visits: " << num_visits
-            << ", number of cone tests: " << num_cone_tests << std::endl;
+  std::cout << "number of rays: " << points.size() << std::endl;
 }
 
 void Terrain::growUpwards(const std::vector<Eigen::Vector3d> &positions, double gradient)
