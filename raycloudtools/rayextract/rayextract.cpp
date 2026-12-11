@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 
 static std::string extract_type;
@@ -62,6 +63,8 @@ void usage(int exit_code = 1)
     std::cout << "                            --branch_segmentation- (-b) _segmented.ply is per branch segment" << std::endl;
     std::cout << "                            --grid_width 10      - (-w) crops results assuming cloud has been gridded with given width" << std::endl;
     std::cout << "                            --use_rays           - (-u) use rays to reduce trunk radius overestimation in noisy cloud data" << std::endl;
+    std::cout << "                            --instances ids.bin  - (-l) cloud is already segmented: one little-endian int32 instance ID per ray, in cloud order." << std::endl;
+    std::cout << "                                                   One tree per instance ID > 0; writes no _segmented.ply" << std::endl;
     std::cout << "                            (for internal constants -c -g -s see source file rayextract)" << std::endl;
   // These are the internal parameters that I don't expose as they are 'advanced' only, you shouldn't need to adjust them
   //  std::cout << "                            --cylinder_length_to_width 4- (-c) how slender the cylinders are" << std::endl;
@@ -90,7 +93,7 @@ int rayExtract(int argc, char *argv[])
   {
     extract_type = std::string(argv[1]);
   }
-  ray::FileArgument cloud_file, mesh_file, trunks_file, trees_file, leaf_file;
+  ray::FileArgument cloud_file, mesh_file, trunks_file, trees_file, leaf_file, instances_file;
   ray::TextArgument forest("forest"), trees("trees"), trunks("trunks"), terrain("terrain"), leaves("leaves");
   ray::OptionalKeyValueArgument groundmesh_option("ground", 'g', &mesh_file);
   ray::OptionalKeyValueArgument trunks_option("trunks", 't', &trunks_file);
@@ -119,6 +122,8 @@ int rayExtract(int argc, char *argv[])
   ray::OptionalKeyValueArgument global_taper_option("global_taper", 'a', &global_taper);
   ray::OptionalKeyValueArgument global_taper_factor_option("global_taper_factor", 'o', &global_taper_factor);
   ray::OptionalKeyValueArgument leaf_option("leaf", 'l', &leaf_file);
+  ray::OptionalKeyValueArgument instances_option("instances", 'l', &instances_file);
+
   ray::OptionalKeyValueArgument leaf_area_option("leaf_area", 'a', &leaf_area);
   ray::OptionalKeyValueArgument leaf_droop_option("leaf_droop", 'd', &leaf_droop);
 
@@ -137,7 +142,8 @@ int rayExtract(int argc, char *argv[])
     argc, argv, { &trees, &cloud_file, &mesh_file },
     { &max_diameter_option, &distance_limit_option, &height_min_option, &crop_length_option, &girth_height_ratio_option,
       &cylinder_length_to_width_option, &gap_ratio_option, &span_ratio_option, &gravity_factor_option,
-      &segment_branches, &grid_width_option, &global_taper_option, &global_taper_factor_option, &use_rays, &verbose });
+      &segment_branches, &grid_width_option, &global_taper_option, &global_taper_factor_option, &use_rays,
+      &instances_option, &verbose });
   bool extract_leaves = ray::parseCommandLine(argc, argv, { &leaves, &cloud_file, &trees_file }, { &leaf_option, &leaf_area_option, &leaf_droop_option, &stalks });
 
 
@@ -229,14 +235,44 @@ int rayExtract(int argc, char *argv[])
     }   
     params.use_rays = use_rays.isSet(); 
     params.segment_branches = segment_branches.isSet();
+    std::vector<int32_t> instance_ids;
+    if (instances_option.isSet())
+    {
+      if (segment_branches.isSet() || grid_width_option.isSet())
+      {
+        std::cerr << "Error: --instances cannot be combined with --branch_segmentation or --grid_width" << std::endl;
+        return 1;
+      }
+      std::ifstream ifs(instances_file.name(), std::ios::binary | std::ios::ate);
+      const std::streamoff bytes = ifs ? static_cast<std::streamoff>(ifs.tellg()) : -1;
+      if (bytes != static_cast<std::streamoff>(cloud.ends.size() * sizeof(int32_t)))
+      {
+        std::cerr << "Error: " << instances_file.name() << " must hold one int32 per ray (" << cloud.ends.size()
+                  << " rays)" << std::endl;
+        return 1;
+      }
+      instance_ids.resize(cloud.ends.size());
+      ifs.seekg(0);
+      ifs.read(reinterpret_cast<char *>(instance_ids.data()), bytes);
+      if (!ifs)
+      {
+        std::cerr << "Error: cannot read " << instances_file.name() << std::endl;
+        return 1;
+      }
+      params.instance_ids = &instance_ids;
+    }
 
     ray::Trees trees(cloud, offset, mesh, params, verbose.isSet());
 
     // output the picewise cylindrical description of the trees
     trees.save(cloud_file.nameStub() + "_trees.txt", offset, verbose.isSet());
     // we also save a segmented (one colour per tree) file, as this is a useful output
-    cloud.translate(offset);
-    cloud.save(cloud_file.nameStub() + "_segmented.ply");
+    // (not for a cloud that came segmented: its instances are the segmentation)
+    if (!instances_option.isSet())
+    {
+      cloud.translate(offset);
+      cloud.save(cloud_file.nameStub() + "_segmented.ply");
+    }
     // let's also save the trees out as a mesh
     // it is a bit inefficient to load from file just to convert it into the forest structure, but
     // it works OK for now. Better would be for ray::Trees so store the result as a ray::ForestStructure

@@ -6,6 +6,7 @@
 #include "raytrees.h"
 #include <nabo/nabo.h>
 #include "rayclusters.h"
+#include <map>
 
 namespace ray
 {
@@ -23,6 +24,8 @@ TreesParams::TreesParams()
   , segment_branches(false)
   , global_taper(0.012)
   , global_taper_factor(0.3)
+  , use_rays(false)
+  , instance_ids(nullptr)
 {}
 
 /// The main reconstruction algorithm
@@ -33,8 +36,13 @@ Trees::Trees(Cloud &cloud, const Eigen::Vector3d &offset, const Mesh &mesh, cons
   // firstly, get the full set of shortest paths from ground to tips, and the set of roots
   params_ = &params;
 
-  std::vector<std::vector<int>> roots_list = getRootsAndSegment(
-    points_, cloud, mesh, params_->max_diameter, params_->distance_limit, params_->height_min, params_->gravity_factor);
+  std::vector<std::vector<int>> roots_list =
+    params_->instance_ids ?
+      getRootsAndSegmentInstances(points_, cloud, mesh, *params_->instance_ids, params_->max_diameter,
+                                  params_->distance_limit, params_->height_min, params_->gravity_factor,
+                                  point_instance_ids_) :
+      getRootsAndSegment(points_, cloud, mesh, params_->max_diameter, params_->distance_limit, params_->height_min,
+                         params_->gravity_factor);
 
   // Now we want to convert these paths into a set of branch sections, from root to tips
   // splitting as we go up...
@@ -1178,6 +1186,18 @@ void Trees::removeOutOfBoundRays(Cloud &cloud, const Eigen::Vector3d &min_bound,
 }
 
 // save the structure to a text file
+int32_t Trees::sectionInstance(size_t sec) const
+{
+  for (int root : sections_[sec].roots)
+  {
+    if (root >= 0 && root < static_cast<int>(point_instance_ids_.size()))
+    {
+      return point_instance_ids_[root];
+    }
+  }
+  return 0;
+}
+
 bool Trees::save(const std::string &filename, const Eigen::Vector3d &offset, bool verbose) const
 {
   std::ofstream ofs(filename.c_str(), std::ios::out);
@@ -1188,12 +1208,22 @@ bool Trees::save(const std::string &filename, const Eigen::Vector3d &offset, boo
   }
   ofs << std::setprecision(4) << std::fixed;
   ofs << "# Tree file. Optional per-tree attributes (e.g. 'height,crown_radius, ') followed by 'x,y,z,radius' and any additional per-segment attributes:" << std::endl;
+  const bool instances = params_->instance_ids != nullptr;
+  if (instances)
+  {
+    ofs << "predinstance, ";  // the given instance ID of each tree, as a per-tree attribute
+  }
   ofs << "x,y,z,radius,parent_id,section_id"; // simple format
   if (verbose)
   {
     ofs << ",weight,len,accuracy,junction_weight";
   }
-  ofs << std::endl;  
+  ofs << std::endl;
+
+  // The trees in output order: one root section each, or with instance_ids all root sections of one
+  // instance (a trunk that splits near its base gives several), so that every instance is one tree.
+  std::vector<std::vector<size_t>> trees;
+  std::map<int32_t, size_t> tree_of_instance;
   for (size_t sec = 0; sec < sections_.size(); sec++)
   {
     const auto &section = sections_[sec];
@@ -1201,29 +1231,60 @@ bool Trees::save(const std::string &filename, const Eigen::Vector3d &offset, boo
     {
       continue;
     }
-    ofs << section.tip[0]+offset[0] << "," << section.tip[1]+offset[1] << "," << section.tip[2]+offset[2] << "," << radius(section) << ",-1," << contiguous_section_ids_[sec];
-    if (verbose)
+    if (!instances)
     {
-      ofs << "," << section.weight << "," << section.len << "," << section.accuracy << "," << section.junction_weight;
+      trees.push_back({ sec });
+      continue;
     }
-    int root = section.root;
-    std::vector<int> children = section.children;
-    for (unsigned int c = 0; c < children.size(); c++)
+    const auto found = tree_of_instance.find(sectionInstance(sec));
+    if (found == tree_of_instance.end())
     {
-      const BranchSection &node = sections_[children[c]];
-      if (node.root != root)
-      {
-        std::cout << "bad format: " << node.root << " != " << root << std::endl;
-      }
-      ofs << ", " << node.tip[0]+offset[0] << "," << node.tip[1]+offset[1] << "," << node.tip[2]+offset[2] << "," << radius(node) << "," << sections_[node.parent].id << "," << contiguous_section_ids_[children[c]];
+      tree_of_instance[sectionInstance(sec)] = trees.size();
+      trees.push_back({ sec });
+    }
+    else
+    {
+      trees[found->second].push_back(sec);
+    }
+  }
+
+  for (const auto &tree : trees)
+  {
+    if (instances)
+    {
+      ofs << sectionInstance(tree[0]) << ", ";
+    }
+    int first_id = 0;  // segment index of the current root section within the written tree
+    for (size_t k = 0; k < tree.size(); k++)
+    {
+      const size_t sec = tree[k];
+      const auto &section = sections_[sec];
+      // a further trunk of the same instance hangs off the first trunk's base segment
+      ofs << (k ? ", " : "") << section.tip[0]+offset[0] << "," << section.tip[1]+offset[1] << "," << section.tip[2]+offset[2] << "," << radius(section) << "," << (k ? 0 : -1) << "," << contiguous_section_ids_[sec];
       if (verbose)
       {
-        ofs << "," << node.weight << "," << node.len << "," << node.accuracy << "," << node.junction_weight;
+        ofs << "," << section.weight << "," << section.len << "," << section.accuracy << "," << section.junction_weight;
       }
-      for (auto i : sections_[children[c]].children)
+      int root = section.root;
+      std::vector<int> children = section.children;
+      for (unsigned int c = 0; c < children.size(); c++)
       {
-        children.push_back(i);
+        const BranchSection &node = sections_[children[c]];
+        if (node.root != root)
+        {
+          std::cout << "bad format: " << node.root << " != " << root << std::endl;
+        }
+        ofs << ", " << node.tip[0]+offset[0] << "," << node.tip[1]+offset[1] << "," << node.tip[2]+offset[2] << "," << radius(node) << "," << first_id + sections_[node.parent].id << "," << contiguous_section_ids_[children[c]];
+        if (verbose)
+        {
+          ofs << "," << node.weight << "," << node.len << "," << node.accuracy << "," << node.junction_weight;
+        }
+        for (auto i : sections_[children[c]].children)
+        {
+          children.push_back(i);
+        }
       }
+      first_id += 1 + static_cast<int>(children.size());
     }
     ofs << std::endl;
   }

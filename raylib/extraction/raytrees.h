@@ -32,6 +32,7 @@ struct RAYLIB_EXPORT TreesParams
   double global_taper;     // forced global taper, uses global_taper_factor to define how much it is applied
   double global_taper_factor; // 0 estimates per-tree tapering, 1 uses per-scan tapering, 0.5 is mid-way on mid-weight trees
   bool use_rays; // use the full rays in order to estimate a smaller radius when points are not all on the real branch
+  const std::vector<int32_t> *instance_ids; // optional: one instance ID per ray; one tree per instance, no segmentation
 };
 
 struct BranchSection;  // forwards declaration
@@ -107,6 +108,9 @@ private:
   double forest_taper_{0};
   double forest_weight_{0};
   double forest_weight_squared_{0};
+  std::vector<int32_t> point_instance_ids_; // with instance_ids: the instance ID of each point in points_
+  /// with instance_ids: the instance a root section grew from
+  int32_t sectionInstance(size_t sec) const;
   std::vector<int> contiguous_section_ids_; // converts section ids to contiguous (empty trees removed) sectino ids for output
 
 };

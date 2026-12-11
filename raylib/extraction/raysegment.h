@@ -46,5 +46,16 @@ std::vector<std::vector<int>> RAYLIB_EXPORT getRootsAndSegment(std::vector<Verte
                                                                double max_diameter, double distance_limit, double height_min,
                                                                double gravity_factor);
 
+/// getRootsAndSegment for a cloud that is already segmented: @c instance_ids holds one ID per ray of @c cloud,
+/// and each instance with ID > 0 is segmented on its own from the ground mesh under it, so no shortest path
+/// crosses into another instance. The ground vertices of each instance are appended to @c points;
+/// @c point_instance_ids gets the instance ID of every entry of @c points (0 for none). The instances are segmented
+/// in parallel, with the output of one thread. The ray starts and times of @c cloud are released once @c points
+/// holds them.
+std::vector<std::vector<int>> RAYLIB_EXPORT getRootsAndSegmentInstances(
+  std::vector<Vertex> &points, Cloud &cloud, const Mesh &mesh, const std::vector<int32_t> &instance_ids,
+  double max_diameter, double distance_limit, double height_min, double gravity_factor,
+  std::vector<int32_t> &point_instance_ids);
+
 }  // namespace ray
 #endif  // RAYLIB_RAYSEGMENT_H
