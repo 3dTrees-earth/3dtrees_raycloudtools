@@ -28,7 +28,7 @@ void usage(int exit_code = 1)
   const bool none = extract_type != "terrain" && extract_type != "trunks" && extract_type != "forest" && extract_type != "trees" && extract_type != "leaves";
   // clang-format off
   std::cout << "Extract natural features into a text file or mesh file" << std::endl;
-  std::cout << "usage:" << std::endl;
+  std::cout << "usage (--view / -v to view results):" << std::endl;
   if (extract_type == "terrain" || none)
   {
     std::cout << "rayextract terrain cloud.ply                - extract terrain undersurface to mesh. Slow, so consider decimating first." << std::endl;
@@ -62,7 +62,10 @@ void usage(int exit_code = 1)
     std::cout << "                            --branch_segmentation- (-b) _segmented.ply is per branch segment" << std::endl;
     std::cout << "                            --grid_width 10      - (-w) crops results assuming cloud has been gridded with given width" << std::endl;
     std::cout << "                            --use_rays           - (-u) use rays to reduce trunk radius overestimation in noisy cloud data" << std::endl;
+    std::cout << "                            --segmented          - (-l) the cloud is already segmented into trees, one per colour (as in _segmented.ply). Only the tree models are estimated, black points are unlabelled" << std::endl;
     std::cout << "                            (for internal constants -c -g -s see source file rayextract)" << std::endl;
+    std::cout << "   note: branch radii rely on priors (Leonardo's rule at splits, self-similar taper) that can bias branch" << std::endl;
+    std::cout << "         measurements. Only use these results if the mechanism and its implications are understood." << std::endl;
   // These are the internal parameters that I don't expose as they are 'advanced' only, you shouldn't need to adjust them
   //  std::cout << "                            --cylinder_length_to_width 4- (-c) how slender the cylinders are" << std::endl;
   //  std::cout << "                            --gap_ratio 0.016    - (-g) will split for lateral gaps at this multiple of branch length" << std::endl;
@@ -76,7 +79,7 @@ void usage(int exit_code = 1)
     std::cout << "                            --leaf_area 0.002    - area for each leaf." << std::endl;
     std::cout << "                            --leaf_droop 0.1     - drop per square horizontal distance." << std::endl;
     std::cout << "                            --stalks             - include stalks to closest branch." << std::endl;
-    std::cout << "                                 --verbose  - extra debug output." << std::endl;
+    std::cout << "                                 --debug  - (-u) extra debug output." << std::endl;
   }
   // clang-format on
   exit(exit_code);
@@ -91,12 +94,14 @@ int rayExtract(int argc, char *argv[])
     extract_type = std::string(argv[1]);
   }
   ray::FileArgument cloud_file, mesh_file, trunks_file, trees_file, leaf_file;
+  ray::OptionalFlagArgument view_flag("view", 'v');
   ray::TextArgument forest("forest"), trees("trees"), trunks("trunks"), terrain("terrain"), leaves("leaves");
   ray::OptionalKeyValueArgument groundmesh_option("ground", 'g', &mesh_file);
   ray::OptionalKeyValueArgument trunks_option("trunks", 't', &trunks_file);
   ray::DoubleArgument gradient(0.001, 1000.0, 1.0), global_taper(0.0, 1.0), global_taper_factor(0.0, 1.0);
   ray::OptionalKeyValueArgument gradient_option("gradient", 'g', &gradient);
   ray::OptionalFlagArgument exclude_rays("exclude_rays", 'e'), segment_branches("branch_segmentation", 'b'), stalks("stalks", 's'), use_rays("use_rays", 'u');
+  ray::OptionalFlagArgument segmented("segmented", 'l');
   ray::DoubleArgument width(0.01, 10.0, 0.25), drop(0.001, 1.0), max_gradient(0.01, 5.0), min_gradient(0.01, 5.0);
 
   ray::DoubleArgument max_diameter(0.01, 100.0), distance_limit(0.01, 10.0), height_min(0.01, 1000.0),
@@ -126,20 +131,20 @@ int rayExtract(int argc, char *argv[])
   ray::OptionalKeyValueArgument width_option("width", 'w', &width), smooth_option("smooth", 's', &smooth),
     drop_option("drop_ratio", 'd', &drop);
 
-  ray::OptionalFlagArgument verbose("verbose", 'v');
+  ray::OptionalFlagArgument verbose("debug", 'u');
 
-  bool extract_terrain = ray::parseCommandLine(argc, argv, { &terrain, &cloud_file }, { &gradient_option, &verbose });
-  bool extract_trunks = ray::parseCommandLine(argc, argv, { &trunks, &cloud_file }, { &exclude_rays, &verbose });
+  bool extract_terrain = ray::parseCommandLine(argc, argv, { &terrain, &cloud_file }, { &gradient_option, &verbose, &view_flag });
+  bool extract_trunks = ray::parseCommandLine(argc, argv, { &trunks, &cloud_file }, { &exclude_rays, &verbose, &view_flag });
   bool extract_forest = ray::parseCommandLine(
     argc, argv, { &forest, &cloud_file },
-    { &groundmesh_option, &trunks_option, &width_option, &smooth_option, &drop_option, &verbose });
+    { &groundmesh_option, &trunks_option, &width_option, &smooth_option, &drop_option, &verbose, &view_flag });
   bool extract_trees = ray::parseCommandLine(
     argc, argv, { &trees, &cloud_file, &mesh_file },
     { &max_diameter_option, &distance_limit_option, &height_min_option, &crop_length_option, &girth_height_ratio_option,
       &cylinder_length_to_width_option, &gap_ratio_option, &span_ratio_option, &gravity_factor_option,
-      &segment_branches, &grid_width_option, &global_taper_option, &global_taper_factor_option, &use_rays, &verbose });
-  bool extract_leaves = ray::parseCommandLine(argc, argv, { &leaves, &cloud_file, &trees_file }, { &leaf_option, &leaf_area_option, &leaf_droop_option, &stalks });
-
+      &segment_branches, &grid_width_option, &global_taper_option, &global_taper_factor_option, &use_rays, &segmented,
+      &verbose, &view_flag });
+  bool extract_leaves = ray::parseCommandLine(argc, argv, { &leaves, &cloud_file, &trees_file }, { &leaf_option, &leaf_area_option, &leaf_droop_option, &stalks, &view_flag });
 
   if (!extract_trunks && !extract_forest && !extract_terrain && !extract_trees && !extract_leaves)
   {
@@ -147,6 +152,7 @@ int rayExtract(int argc, char *argv[])
   }
 
   // finds cylindrical trunks in the data and saves them to an _trunks.txt file
+  std::string output_file = "";
   if (extract_trunks)
   {
     ray::Cloud cloud;
@@ -230,7 +236,34 @@ int rayExtract(int argc, char *argv[])
     params.use_rays = use_rays.isSet(); 
     params.segment_branches = segment_branches.isSet();
 
-    ray::Trees trees(cloud, offset, mesh, params, verbose.isSet());
+    // for a pre-segmented cloud we take the tree label of each point from its colour, so the tree
+    // structures are estimated per label rather than segmenting the trees from the point data
+    std::vector<int> point_labels;
+    if (segmented.isSet())
+    {
+      point_labels.reserve(cloud.rayCount());
+      size_t num_labelled = 0;
+      for (size_t i = 0; i < cloud.rayCount(); i++)
+      {
+        // this is the inverse of the colouring used when saving the _segmented.ply file, and as it is a
+        // one-to-one mapping it also works for clouds coloured one arbitrary colour per tree.
+        // black (unlabelled) points convert to -1
+        point_labels.push_back(ray::convertColourToInt(cloud.colours[i]));
+        if (point_labels.back() >= 0)
+        {
+          num_labelled++;
+        }
+      }
+      if (num_labelled == 0)
+      {
+        std::cerr << "Error: --segmented expects one colour per tree in " << cloud_file.name()
+                  << ", but every point is black (unlabelled)" << std::endl;
+        usage(true);
+      }
+    }
+
+    ray::Trees trees(cloud, offset, mesh, params, verbose.isSet(),
+                     segmented.isSet() ? &point_labels : nullptr);
 
     // output the picewise cylindrical description of the trees
     trees.save(cloud_file.nameStub() + "_trees.txt", offset, verbose.isSet());
@@ -248,8 +281,11 @@ int rayExtract(int argc, char *argv[])
     ray::Mesh tree_mesh;
     std::vector<size_t> tree_face_ends;
     forest.generateSmoothMesh(tree_mesh, -1, 1, 1, 1, false, &tree_face_ends);
-    if (!ray::writePlyMesh(cloud_file.nameStub() + "_trees_mesh.ply", tree_mesh, true, &tree_face_ends))
+    output_file = cloud_file.nameStub() + "_trees_mesh.ply";
+    if (!ray::writePlyMesh(output_file, tree_mesh, true, &tree_face_ends))
       return 1;
+    std::cout << "note: branch radii rely on priors (Leonardo's rule at splits, self-similar taper) that can bias branch" << std::endl;
+    std::cout << "      measurements. Only use these results if the mechanism and its implications are understood." << std::endl;
   }
   // extract the tree locations from a larger, aerial view of a forest
   else if (extract_forest)
@@ -304,15 +340,24 @@ int rayExtract(int argc, char *argv[])
 
     ray::Terrain terrain;
     terrain.extract(cloud, offset, cloud_file.nameStub(), gradient.value(), verbose.isSet());
+    output_file = cloud_file.nameStub() + "_mesh.ply";
   }
   else if (extract_leaves)
   {
     ray::generateLeaves(cloud_file.nameStub(), trees_file.name(), leaf_file.name(), 
       leaf_area.value(), leaf_droop.value(), stalks.isSet());
+    output_file = cloud_file.nameStub() + "_leaves.ply";
   }
   else
   {
     usage(true);
+  }
+  if (view_flag.isSet())
+  {
+    if (output_file == "")
+      std::cout << "Warning: cannot view the output file type" << std::endl;
+    else
+      ray::viewFile(output_file);
   }
   return 0;
 }
