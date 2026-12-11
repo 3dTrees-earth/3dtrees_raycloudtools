@@ -26,6 +26,9 @@ struct RAYLIB_EXPORT ForestStructure
   void splitCloud(const Cloud &cloud, double offset, Cloud &inside, Cloud &outside);
   void generateSmoothMesh(Mesh &mesh, int red_id, double red_scale,
                           double green_scale, double blue_scale, bool add_uvs = false);
+  void generateSmoothMesh(Mesh &mesh, int red_id, double red_scale,
+                          double green_scale, double blue_scale, bool add_uvs,
+                          std::vector<size_t> *tree_face_ends);
   /// reindex the segments to remove any disconnected segments, and order from root to tips
   void reindex();
   std::vector<std::string> comments; // just header comments

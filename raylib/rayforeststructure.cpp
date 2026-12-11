@@ -540,6 +540,15 @@ void addCapsulePiece(Mesh &mesh, int wind, const Eigen::Vector3d &pos, const Eig
 void ForestStructure::generateSmoothMesh(Mesh &mesh, int red_id, double red_scale,
                         double green_scale, double blue_scale, bool add_uvs)
 {
+  generateSmoothMesh(mesh, red_id, red_scale, green_scale, blue_scale, add_uvs, nullptr);
+}
+
+void ForestStructure::generateSmoothMesh(Mesh &mesh, int red_id, double red_scale,
+                        double green_scale, double blue_scale, bool add_uvs,
+                        std::vector<size_t> *tree_face_ends)
+{
+  if (tree_face_ends)
+    tree_face_ends->clear();
   for (const auto &tree : trees)
   {
     const auto &segments = tree.segments();
@@ -638,6 +647,8 @@ void ForestStructure::generateSmoothMesh(Mesh &mesh, int red_id, double red_scal
         childlist.push_back(kids[max_k]);
       }
     }
+    if (tree_face_ends)
+      tree_face_ends->push_back(mesh.indexList().size());
   }
 }
 

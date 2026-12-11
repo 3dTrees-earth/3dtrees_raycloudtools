@@ -246,8 +246,10 @@ int rayExtract(int argc, char *argv[])
       usage();
     }
     ray::Mesh tree_mesh;
-    forest.generateSmoothMesh(tree_mesh, -1, 1, 1, 1);
-    ray::writePlyMesh(cloud_file.nameStub() + "_trees_mesh.ply", tree_mesh, true);    
+    std::vector<size_t> tree_face_ends;
+    forest.generateSmoothMesh(tree_mesh, -1, 1, 1, 1, false, &tree_face_ends);
+    if (!ray::writePlyMesh(cloud_file.nameStub() + "_trees_mesh.ply", tree_mesh, true, &tree_face_ends))
+      return 1;
   }
   // extract the tree locations from a larger, aerial view of a forest
   else if (extract_forest)

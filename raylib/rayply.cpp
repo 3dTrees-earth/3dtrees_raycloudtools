@@ -10,6 +10,7 @@
 
 #include <fstream>
 #include <iostream>
+#include <cstdint>
 // #define OUTPUT_MOMENTS // useful when setting up unit test expected ray clouds
 
 namespace ray
@@ -723,8 +724,26 @@ bool readPly(const std::string &file_name, std::vector<Eigen::Vector3d> &starts,
 
 bool writePlyMesh(const std::string &file_name, const Mesh &mesh, bool flip_normals)
 {
+  return writePlyMesh(file_name, mesh, flip_normals, nullptr);
+}
+
+bool writePlyMesh(const std::string &file_name, const Mesh &mesh, bool flip_normals,
+                  const std::vector<size_t> *tree_face_ends)
+{
+  if (tree_face_ends)
+  {
+    // Fail before opening the output if ownership cannot cover this mesh.
+    if (!mesh.uvList().empty() || tree_face_ends->size() > UINT32_MAX ||
+        !std::is_sorted(tree_face_ends->begin(), tree_face_ends->end()) ||
+        (tree_face_ends->empty() ? 0 : tree_face_ends->back()) != mesh.indexList().size())
+      return false;
+    for (const auto &face : mesh.indexList())
+      for (int corner = 0; corner < 3; ++corner)
+        if (face[corner] < 0 || size_t(face[corner]) >= mesh.vertices().size())
+          return false;
+  }
   std::cout << "saving to " << file_name << ", " << mesh.vertices().size() << " vertices." << std::endl;
-  if (mesh.indexList().size() == 0 || mesh.vertices().size() < 3)
+  if (!tree_face_ends && (mesh.indexList().size() == 0 || mesh.vertices().size() < 3))
   {
     std::cout << "Warning: mesh is empty or too small to save. Num vertices: " << mesh.vertices().size() << std::endl;
     return false;
@@ -758,7 +777,7 @@ bool writePlyMesh(const std::string &file_name, const Mesh &mesh, bool flip_norm
     memcpy(&vertices[row_size * i], &vert, row_size);
   }
 
-  FILE *fid = fopen(file_name.c_str(), "w+");
+  FILE *fid = fopen(file_name.c_str(), "wb");
   if (!fid)
   {
     std::cerr << "error opening file " << file_name << " for writing." << std::endl;
@@ -767,6 +786,11 @@ bool writePlyMesh(const std::string &file_name, const Mesh &mesh, bool flip_norm
   fprintf(fid, "ply\n");
   fprintf(fid, "format binary_little_endian 1.0\n");
   fprintf(fid, "comment SDK generated\n");  // TODO: add version here
+  if (tree_face_ends)
+  {
+    fprintf(fid, "comment rct_tree_id_scope native-rct-extraction\n");
+    fprintf(fid, "comment rct_tree_count %zu\n", tree_face_ends->size());
+  }
   if (!mesh.uvList().empty())
   {
     std::string tex_name = mesh.textureName() == "" ? "wood_texture.png" : mesh.textureName();
@@ -788,6 +812,8 @@ bool writePlyMesh(const std::string &file_name, const Mesh &mesh, bool flip_norm
   fprintf(fid, "property uchar alpha\n");
   fprintf(fid, "element face %u\n", (unsigned)mesh.indexList().size());
   fprintf(fid, "property list int int vertex_indices\n");
+  if (tree_face_ends)
+    fprintf(fid, "property uint tree_id\n");
   if (!mesh.uvList().empty())
   {
     fprintf(fid, "property list int float texcoord\n");
@@ -795,11 +821,35 @@ bool writePlyMesh(const std::string &file_name, const Mesh &mesh, bool flip_norm
   }
   fprintf(fid, "end_header\n");
 
-  fwrite(&vertices[0], sizeof(unsigned char), vertices.size(), fid);
+  const bool vertices_ok = fwrite(vertices.data(), 1, vertices.size(), fid) == vertices.size();
 
   auto &list = mesh.indexList();
   size_t written;
-  if (mesh.uvList().empty())
+  if (tree_face_ends)
+  {
+    // Bounded buffer: do not allocate another forest-sized triangle/ID array.
+    struct Face { int32_t count, a, b, c; uint32_t tree_id; };
+    static_assert(sizeof(Face) == 20, "Unexpected PLY face padding");
+    std::vector<Face> buffer;
+    const size_t batch_size = 32768;
+    buffer.reserve(batch_size);
+    size_t tree = 0;
+    written = 0;
+    for (size_t i = 0; i < list.size(); ++i)
+    {
+      while (i >= (*tree_face_ends)[tree]) ++tree;
+      buffer.push_back({3, list[i][flip_normals ? 2 : 0], list[i][1],
+                        list[i][flip_normals ? 0 : 2], uint32_t(tree + 1)});
+      if (buffer.size() == batch_size || i + 1 == list.size())
+      {
+        const size_t n = fwrite(buffer.data(), sizeof(Face), buffer.size(), fid);
+        written += n;
+        if (n != buffer.size()) break;
+        buffer.clear();
+      }
+    }
+  }
+  else if (mesh.uvList().empty())
   {
     std::vector<Eigen::Vector4i> triangles(mesh.indexList().size());
     if (flip_normals)
@@ -840,8 +890,9 @@ bool writePlyMesh(const std::string &file_name, const Mesh &mesh, bool flip_norm
     written = fwrite(&faces[0], sizeof(Face), faces.size(), fid);
   }
 
-  fclose(fid);
-  if (written == 0)
+  const bool stream_ok = !ferror(fid);
+  const bool close_ok = fclose(fid) == 0;
+  if (!vertices_ok || !stream_ok || !close_ok || written != list.size())
   {
     std::cerr << "Error writing to file " << file_name << std::endl;
     return false;
@@ -879,6 +930,7 @@ bool readPlyMesh(const std::string &file, Mesh &mesh)
   int uv_order_size = 0;
   int uv_size = 0;
   int texnumber_size = 0;
+  int tree_id_size = 0;
   while (line != "end_header\r" && line != "end_header")
   {
     if (!getline(input, line))
@@ -936,6 +988,8 @@ bool readPlyMesh(const std::string &file, Mesh &mesh)
     {
       texnumber_size = 4;
     }
+    if (line == "property uint tree_id" || line == "property uint tree_id\r")
+      tree_id_size = 4; // geometry-only reader skips ownership but must honor the stride
   }
   if (pos_offset == -1)
   {
@@ -959,9 +1013,9 @@ bool readPlyMesh(const std::string &file, Mesh &mesh)
       mesh.vertices()[i] = (Eigen::Vector3d &)vertices[pos_offset];
     }
   }
-  row_size = order_size + 3*vertex_index_size + uv_order_size + 6*uv_size + texnumber_size;
+  row_size = order_size + 3*vertex_index_size + uv_order_size + 6*uv_size + texnumber_size + tree_id_size;
   std::vector<unsigned char> triangles(number_of_faces * row_size);
-  input.read((char *)&triangles[0], triangles.size());
+  input.read((char *)triangles.data(), triangles.size());
 
   mesh.indexList().resize(number_of_faces);
   if (uv_size > 0)
