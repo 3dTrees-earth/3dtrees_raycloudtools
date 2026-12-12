@@ -6,7 +6,7 @@ All credit for RayCloudTools and RayExtract belongs to them.
 [3Dtrees.earth](https://3dtrees.earth) runs RayExtract on every uploaded forest point cloud
 (TLS, MLS and ULS) on [Galaxy Europe](https://usegalaxy.eu). To run it unattended on thousands of very
 different datasets, we added a few small changes. This branch, `3dtrees`, keeps each change as one
-commit on top of the upstream code, so every difference to the original is easy to see.
+commit, and upstream updates come in as merge commits, so every difference to the original is easy to see.
 
 ## If you use this code, cite the original work
 
@@ -25,8 +25,9 @@ notice is kept.
 
 ## What we changed, and why
 
-Base: upstream `main` at [`95ea388`](https://github.com/csiro-robotics/raycloudtools/commit/95ea388)
-(18 April 2026).
+Branched from upstream `main` at [`95ea388`](https://github.com/csiro-robotics/raycloudtools/commit/95ea388)
+(18 April 2026). Upstream `main` up to [`69a1e1d`](https://github.com/csiro-robotics/raycloudtools/commit/69a1e1d)
+(24 September 2026) is merged in.
 
 | Commit | Change | Why |
 |---|---|---|
@@ -35,7 +36,6 @@ Base: upstream `main` at [`95ea388`](https://github.com/csiro-robotics/raycloudt
 | [`5647f69`](https://github.com/3dTrees-earth/3dtrees_raycloudtools/commit/5647f6960e6f96ea555a709a8c27c7fb28e20575) | Segmentation: the neighbour search runs in batches and keeps only the indices. Distances are recomputed from the unchanged coordinates when an edge is visited. | Saves the full double-precision distance matrix (about 160 bytes per point). Results are identical. |
 | [`5261e1e`](https://github.com/3dTrees-earth/3dtrees_raycloudtools/commit/5261e1ec9453117409c5a842e418ba9ae268925d) | LAS point formats without GPS time are read with a time of zero. | Many uploaded files have no GPS time. The input files are not changed. |
 | [`b0a4493`](https://github.com/3dTrees-earth/3dtrees_raycloudtools/commit/b0a4493ba903d14a140153cba7b169ea64441a63) | Every face of the tree mesh PLY carries `tree_id`. The header records the ID scope and tree count. | Meshes, tree table rows and per-point tree IDs must refer to the same tree in the viewer and downloads. |
-| [`395c668`](https://github.com/3dTrees-earth/3dtrees_raycloudtools/commit/395c66867bc9f6162975c5848b8c6281e0ace124) | `rayextract trees --instances ids.bin` takes per-point instance IDs from another segmentation, skips its own segmentation and fits one QSM per instance, in parallel (OpenMP), with identical results for any thread count. | Compare tree models across segmentation methods (e.g. SegmentAnyTree, ForestMamba) on the same data. |
 
 ## Releases
 
@@ -43,7 +43,11 @@ Base: upstream `main` at [`95ea388`](https://github.com/csiro-robotics/raycloudt
 |---|---|---|
 | [`3dtrees-1.2.4`](https://github.com/3dTrees-earth/3dtrees_raycloudtools/releases/tag/3dtrees-1.2.4) | up to `b0a4493` | 3Dtrees RayCloudTools 1.2.4, default processing on 3Dtrees.earth since 24 November 2026 |
 
-Commit `395c668` (instance mode) is on this branch but not released yet. The release is built into the Docker image
+Our earlier instance mode (`--instances ids.bin`, commit `395c668`) was never released and is reverted.
+Upstream's `rayextract trees --segmented` ([PR #55](https://github.com/csiro-robotics/raycloudtools/pull/55)),
+which reads one tree per colour from an already segmented cloud, does the same job.
+
+The release is built into the Docker image
 [`ghcr.io/3dtrees-earth/3dtrees_rct`](https://github.com/orgs/3dTrees-earth/packages/container/package/3dtrees_rct)
 and run through the Galaxy tool
 [`3dtrees_raycloudtools`](https://github.com/bgruening/galaxytools/tree/master/tools/3dtrees_raycloudtools).
