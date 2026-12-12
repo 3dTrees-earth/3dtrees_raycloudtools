@@ -33,6 +33,9 @@ bool RAYLIB_EXPORT readPlyMesh(const std::string &file, class Mesh &mesh);
 
 /// write a .ply file representing a triangular mesh
 bool RAYLIB_EXPORT writePlyMesh(const std::string &file_name, const class Mesh &mesh, bool flip_normals = false);
+/// Write extraction-local per-face tree_id using cumulative face ends (including zero-face trees).
+bool RAYLIB_EXPORT writePlyMesh(const std::string &file_name, const class Mesh &mesh, bool flip_normals,
+                              const std::vector<size_t> *tree_face_ends);
 
 /// ready in a ray cloud or point cloud .ply file, and call the @c apply function one chunk at a time,
 /// @c chunk_size is the number of rays to read at one time. This method can be used on large clouds where

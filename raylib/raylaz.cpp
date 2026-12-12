@@ -124,13 +124,10 @@ bool readLas(const std::string &file_name,
   // Formats 2,3,5 have RGB in LAS 1.0-1.3; formats 7,8,10 have RGB in LAS 1.4
   const bool using_colour = (format == 2 || format == 3 || format == 5 || format == 7 || format == 8 || format == 10);
 
+  // RayCloudTools stores a time value for every ray, but tree extraction does not
+  // require acquisition time. Use a neutral value when the LAS format omits it.
   if (!using_time)
-  {
-    std::cerr << "No timestamps found on laz file, these are required" << std::endl;
-    laszip_close_reader(reader);
-    laszip_destroy(reader);
-    return false;
-  }
+    std::cout << "No GPS time in LAS input; using 0 for ray timestamps" << std::endl;
 
   laszip_point_struct *point;
   laszip_get_point_pointer(reader, &point);
@@ -179,7 +176,7 @@ bool readLas(const std::string &file_name,
       col.alpha = static_cast<uint8_t>(point->rgb[3] & 0x00FF);
       colours.push_back(col);
     }
-    times.push_back(point->gps_time);
+    times.push_back(using_time ? point->gps_time : 0.0);
 
     const double point_int = point->intensity;
     const double normalised_intensity = (255.0 * point_int) / max_intensity;

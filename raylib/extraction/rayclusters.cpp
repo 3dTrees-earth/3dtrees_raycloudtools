@@ -5,6 +5,7 @@
 // Author: Thomas Lowe
 #include "rayclusters.h"
 #include <nabo/nabo.h>
+#include <memory>
 
 namespace ray
 {
@@ -20,13 +21,14 @@ void clustersAgglomerate(const std::vector<Eigen::Vector3d> &points, double min_
   {
     points_p.col(i) = points[i];
   }
-  Nabo::NNSearchD *nns = Nabo::NNSearchD::createKDTreeLinearHeap(points_p, 3);
+  std::unique_ptr<Nabo::NNSearchD> nns(Nabo::NNSearchD::createKDTreeLinearHeap(points_p, 3));
   // Run the search
   Eigen::MatrixXi indices;
   Eigen::MatrixXd dists2;
   indices.resize(search_size, points.size());
   dists2.resize(search_size, points.size());
   nns->knn(points_p, indices, dists2, search_size, kNearestNeighbourEpsilon, 0, min_diameter);
+  nns.reset();
 
   // temporary node structure in order to sort the neighbours by distance
   struct Nd

@@ -5,6 +5,7 @@
 // Author: Thomas Lowe
 #include "raysegment.h"
 #include <nabo/nabo.h>
+#include <memory>
 #include "rayterrain.h"
 #include <iostream>
 #include <map>
@@ -57,13 +58,24 @@ void connectPointsShortestPath(
   {
     points_p.col(i) = points[i].pos;
   }
-  Nabo::NNSearchD *nns = Nabo::NNSearchD::createKDTreeLinearHeap(points_p, 3);
-  // Run the search
-  Eigen::MatrixXi indices;
-  Eigen::MatrixXd dists2;
-  indices.resize(search_size, points.size());
-  dists2.resize(search_size, points.size());
-  nns->knn(points_p, indices, dists2, search_size, kNearestNeighbourEpsilon, 0, distance_limit);
+  std::unique_ptr<Nabo::NNSearchD> nns(Nabo::NNSearchD::createKDTreeLinearHeap(points_p, 3));
+  // Keep only neighbour indices for the shortest-path pass. The full
+  // double-precision distance matrix costs 160 bytes per vertex; query it in
+  // batches and recompute a distance from the unchanged point coordinates
+  // only when an edge is actually visited.
+  Eigen::MatrixXi indices(search_size, points.size());
+  constexpr int batch_size = 16384;
+  for (int start = 0; start < points_p.cols(); start += batch_size)
+  {
+    const int count = std::min(batch_size, static_cast<int>(points_p.cols()) - start);
+    Eigen::MatrixXi batch_indices(search_size, count);
+    Eigen::MatrixXd batch_dists2(search_size, count);
+    nns->knn(points_p.middleCols(start, count), batch_indices, batch_dists2, search_size,
+             kNearestNeighbourEpsilon, 0, distance_limit);
+    indices.middleCols(start, count) = batch_indices;
+  }
+  nns.reset();
+  points_p.resize(0, 0);
 
   // 2. climb up from lowest points, this part is based on Djikstra's algorithm
   while (!closest_node.empty())
@@ -86,10 +98,11 @@ void connectPointsShortestPath(
             continue;
           }
         }
-        const double dist2 = dists2(i, node.id);  // square distance to neighbour
+        const Eigen::Vector3d delta = points[child].pos - points[node.id].pos;
+        const double dist2 = delta.squaredNorm();  // square distance to neighbour
         const double dist = std::sqrt(dist2);
         double new_score = 0;
-        const Eigen::Vector3d dif = (points[child].pos - points[node.id].pos).normalized();
+        const Eigen::Vector3d dif = delta.normalized();
         Eigen::Vector3d dir(0, 0, 1);
         // estimate direction of path from parent of parent if possible
         const int ppar = points[node.id].parent;
@@ -204,6 +217,11 @@ std::vector<std::vector<int>> getRootsAndSegment(std::vector<Vertex> &points, co
   const double pixel_width = max_diameter;
   Eigen::Vector3d box_min, box_max;
   cloud.calcBounds(&box_min, &box_max);
+  
+  // Quick-Fix for Issue#48
+  // https://github.com/csiro-robotics/raycloudtools/issues/48
+  box_max += 0.0001*Eigen::Vector3d(1,1,1);
+
   std::priority_queue<QueueNode, std::vector<QueueNode>, QueueNodeComparator> closest_node;
 
   // also add points for every vertex on the ground mesh.

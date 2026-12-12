@@ -279,9 +279,11 @@ int rayExtract(int argc, char *argv[])
       usage();
     }
     ray::Mesh tree_mesh;
-    forest.generateSmoothMesh(tree_mesh, -1, 1, 1, 1);
+    std::vector<size_t> tree_face_ends;
+    forest.generateSmoothMesh(tree_mesh, -1, 1, 1, 1, false, &tree_face_ends);
     output_file = cloud_file.nameStub() + "_trees_mesh.ply";
-    ray::writePlyMesh(output_file, tree_mesh, true);    
+    if (!ray::writePlyMesh(output_file, tree_mesh, true, &tree_face_ends))
+      return 1;
     std::cout << "note: branch radii rely on priors (Leonardo's rule at splits, self-similar taper) that can bias branch" << std::endl;
     std::cout << "      measurements. Only use these results if the mechanism and its implications are understood." << std::endl;
   }
